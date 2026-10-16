@@ -1,0 +1,24 @@
+{
+  "name": "rigAudioUi",
+  "url": "https://github.com/rigkid/rigAudioUi.git",
+  "ref": "main",
+  "version": "0.1.0",
+  "author": "Rigkid",
+  "license": "MIT Rigkid Contributors",
+  "description": "ImGui widgets over rigAudio types: time rulers, playhead, flags, gain envelopes, VU, ClipPool, Sampler (arm/record/stop of the mixer output tap).",
+  "dependencies": [
+    {
+      "name": "rigAudio",
+      "url": "https://github.com/rigkid/rigAudio.git",
+      "ref": "main"
+    },
+    {
+      "name": "rigImGui",
+      "url": "https://github.com/rigkid/rigImGui.git",
+      "ref": "main"
+    }
+  ],
+  "include_paths": [
+    "src"
+  ]
+}
