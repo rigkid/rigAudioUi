@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "author": "Rigkid",
   "license": "MIT Rigkid Contributors",
-  "description": "ImGui widgets over rigAudio types: time rulers, playhead, flags, gain envelopes, VU, ClipPool, Sampler (arm/record/stop of the mixer output tap).",
+  "description": "ImGui widgets over rigAudio types: time rulers, playhead, flags, gain envelopes, VU, clip lanes (height, zoom, in/out, loop, speed), Sampler (arm/record/stop of the mixer output tap).",
   "dependencies": [
     {
       "name": "rigAudio",

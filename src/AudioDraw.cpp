@@ -203,7 +203,8 @@ float gainFromY(float y, float h, float my) {
 }
 
 void drawGainEnv(ImDrawList* dl, const std::vector<GainCmd>& env, double viewStart,
-				 double viewFrames, float x, float y, float w, float h, int selIndex, bool handles) {
+				 double viewFrames, float x, float y, float w, float h, int selIndex,
+				 bool handles) {
 	if (env.size() < 2 || viewFrames <= 0.0 || w < 1.f || h < 1.f) {
 		return;
 	}
@@ -336,6 +337,136 @@ bool hitPlayheadHandle(float mx, float my, float px, float yTop) {
 
 bool hitMarkerHead(float mx, float my, float x, float yTop) {
 	return mx >= x - 2.f && mx <= x + 10.f && my >= yTop && my <= yTop + 14.f;
+}
+
+namespace {
+
+void columnExtrema(const AudioFile& file, const WaveBin* bins, int binCount, int binFrames,
+				   uint64_t f0, uint64_t f1, int channel, float& mn, float& mx) {
+	mn = 0.f;
+	mx = 0.f;
+	if (!file.loaded() || file.channels() <= 0 || file.frames() == 0) {
+		return;
+	}
+	const int chs = file.channels();
+	channel = std::clamp(channel, 0, chs - 1);
+	const uint64_t n = file.frames();
+	f0 = std::min(f0, n);
+	f1 = std::min(std::max(f1, f0 + 1), n);
+	if (bins && binCount > 0 && binFrames > 1 && f1 - f0 >= static_cast<uint64_t>(binFrames)) {
+		const uint64_t b0 = f0 / static_cast<uint64_t>(binFrames);
+		uint64_t b1 =
+			(f1 + static_cast<uint64_t>(binFrames) - 1) / static_cast<uint64_t>(binFrames);
+		b1 = std::min(b1, static_cast<uint64_t>(binCount));
+		bool any = false;
+		for (uint64_t b = b0; b < b1; ++b) {
+			const WaveBin& p =
+				bins[b * static_cast<uint64_t>(chs) + static_cast<uint64_t>(channel)];
+			if (!any) {
+				mn = p.mn;
+				mx = p.mx;
+				any = true;
+			} else {
+				mn = std::min(mn, p.mn);
+				mx = std::max(mx, p.mx);
+			}
+		}
+		return;
+	}
+	const float* data = file.data();
+	const uint64_t span = f1 - f0;
+	const uint64_t step = span > 4096 ? span / 4096 : 1;
+	mn = 1.f;
+	mx = -1.f;
+	for (uint64_t f = f0; f < f1; f += step) {
+		const float s = data[f * static_cast<uint64_t>(chs) + static_cast<uint64_t>(channel)];
+		mn = std::min(mn, s);
+		mx = std::max(mx, s);
+	}
+	if (mn > mx) {
+		mn = 0.f;
+		mx = 0.f;
+	}
+}
+
+} // namespace
+
+void drawFileWaveform(ImDrawList* dl, const AudioFile& file, const WaveBin* bins, int binCount,
+					  int binFrames, double viewStart, double viewFrames, float x, float y, float w,
+					  float h) {
+	if (!dl || w < 2.f || h < 4.f) {
+		return;
+	}
+	const ImVec2 p0(x, y);
+	const ImVec2 p1(x + w, y + h);
+	dl->AddRectFilled(p0, p1, ImGui::GetColorU32(ImGuiCol_FrameBg));
+	dl->AddRect(p0, p1, ImGui::GetColorU32(ImGuiCol_Border));
+	if (!file.loaded() || file.channels() <= 0 || file.frames() == 0 || viewFrames <= 0.0) {
+		return;
+	}
+	const int chs = file.channels();
+	const uint64_t total = file.frames();
+	const double span = std::min(viewFrames, static_cast<double>(total));
+	const double start =
+		std::clamp(viewStart, 0.0, std::max(0.0, static_cast<double>(total) - span));
+	const float laneH = h / static_cast<float>(std::max(1, chs));
+	const ImU32 cols[2] = {ImGui::GetColorU32(ImGuiCol_PlotLines),
+						   ImGui::GetColorU32(ImGuiCol_PlotHistogram)};
+	const double fpp = span / static_cast<double>(w);
+	const ImU32 midCol = ImGui::GetColorU32(ImGuiCol_Border);
+	const bool sampleMode = fpp <= 1.0;
+	const float pps = static_cast<float>(1.0 / std::max(fpp, 1e-9));
+	const float dotR = std::clamp(pps * 0.12f, 2.f, 4.f);
+	const bool drawDots = sampleMode && pps >= 4.f;
+	const float* data = file.data();
+
+	dl->PushClipRect(p0, p1, true);
+	const int widthPx = std::max(1, static_cast<int>(w));
+	for (int c = 0; c < chs; ++c) {
+		const float laneTop = y + static_cast<float>(c) * laneH;
+		const float mid = laneTop + laneH * 0.5f;
+		const float amp = std::max(1.f, laneH * 0.5f - 2.f);
+		dl->AddLine(ImVec2(x, mid), ImVec2(x + w, mid), midCol);
+		const ImU32 col = cols[c & 1];
+		if (sampleMode) {
+			const int64_t last = static_cast<int64_t>(total) - 1;
+			int64_t i0 = static_cast<int64_t>(std::floor(start)) - 1;
+			int64_t i1 = static_cast<int64_t>(std::ceil(start + span)) + 1;
+			i0 = std::clamp(i0, int64_t{0}, last);
+			i1 = std::clamp(i1, int64_t{0}, last);
+			ImVec2 prev{};
+			bool havePrev = false;
+			for (int64_t i = i0; i <= i1; ++i) {
+				const float sx = xAt(static_cast<double>(i), start, span, x, w);
+				const float s = data[static_cast<uint64_t>(i) * static_cast<uint64_t>(chs) +
+									 static_cast<uint64_t>(c)];
+				const ImVec2 pt(sx, mid - s * amp);
+				if (havePrev) {
+					dl->AddLine(prev, pt, col, 1.5f);
+				}
+				if (drawDots) {
+					dl->AddCircleFilled(pt, dotR, col);
+				}
+				prev = pt;
+				havePrev = true;
+			}
+		} else {
+			for (int px = 0; px < widthPx; ++px) {
+				const uint64_t f0 = static_cast<uint64_t>(start + static_cast<double>(px) * fpp);
+				const uint64_t f1 =
+					static_cast<uint64_t>(start + static_cast<double>(px + 1) * fpp);
+				float mn = 0.f;
+				float mx = 0.f;
+				columnExtrema(file, bins, binCount, binFrames, f0, std::max(f1, f0 + 1), c, mn, mx);
+				const float y0 = mid - mx * amp;
+				const float y1 = mid - mn * amp;
+				dl->AddRectFilled(ImVec2(x + static_cast<float>(px), std::min(y0, y1)),
+								  ImVec2(x + static_cast<float>(px) + 1.f, std::max(y0, y1) + 1.f),
+								  col);
+			}
+		}
+	}
+	dl->PopClipRect();
 }
 
 void drawVu(ImDrawList* dl, float x, float y, float w, float h, float level) {
