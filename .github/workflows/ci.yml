@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [ main, master ]
+    branches: [ main ]
 
 # Private RigKit host + sibling packs need org/repo secret RIGKIT_CI_TOKEN
 # (PAT with Contents:read on rigkid/RigKit and in-org pack remotes).
@@ -14,7 +14,7 @@ jobs:
   style:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install clang-format
         run: sudo apt-get update && sudo apt-get install -y clang-format
       - name: Check formatting
@@ -31,6 +31,26 @@ jobs:
             echo "No source files to check."
           fi
 
+  boundary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Data packs register components, never systems
+        run: |
+          NAME=$(sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' pack.json | head -1)
+          case "$NAME" in
+            *Component)
+              if grep -rn 'registerSystem' src/ 2>/dev/null; then
+                echo "::error::Data pack $NAME registers a system - systems live in code packs."
+                exit 1
+              fi
+              echo "$NAME: no systems registered."
+              ;;
+            *)
+              echo "$NAME is a code pack - system registration allowed."
+              ;;
+          esac
+
   library:
     runs-on: ubuntu-latest
     steps:
@@ -39,16 +59,16 @@ jobs:
           RIGKIT_CI_TOKEN: ${{ secrets.RIGKIT_CI_TOKEN }}
         run: |
           if [ -z "$RIGKIT_CI_TOKEN" ]; then
-            echo "::warning::No RIGKIT_CI_TOKEN. Public remotes still clone; jobs that reach a private in-org pack will fail later."
+            echo "::warning::No RIGKIT_CI_TOKEN. Public remotes still clone; jobs that reach a private in-org pack will fail later. Fine-grained PAT with Contents:read on rigkid/RigKit and the in-org packs, set as an org secret (visibility: all repositories) or a repo secret. On GitHub Free, private repos never receive org secrets - they need a repo secret."
           fi
 
       - name: Checkout pack
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           path: pack
 
       - name: Checkout RigKit host
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: rigkid/RigKit
           path: host
@@ -61,6 +81,21 @@ jobs:
           mkdir -p host/packs
           cp -a pack "host/packs/${PACK}"
 
+      - name: Ensure sibling pack deps
+        env:
+          RIGKIT_CI_TOKEN: ${{ secrets.RIGKIT_CI_TOKEN || github.token }}
+        run: |
+          clone_pack() {
+            local name="$1"
+            if [ -f "host/packs/${name}/CMakeLists.txt" ]; then
+              echo "${name}: already present"
+              return 0
+            fi
+            rm -rf "host/packs/${name}"
+            git clone --depth 1 "https://x-access-token:${RIGKIT_CI_TOKEN}@github.com/rigkid/${name}.git" "host/packs/${name}"
+          }
+          clone_pack rigAudio
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -69,16 +104,14 @@ jobs:
             libgl1-mesa-dev \
             libwayland-dev libwayland-bin libxkbcommon-dev
 
-      - name: Configure host with pack
+      - name: Configure pack library
         working-directory: host
         run: >
-          cmake -S .
-          -B build
+          cmake -S "packs/${PACK}/tools/ci"
+          -B "packs/${PACK}/tools/ci/build"
           -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          -DRIGKIT_PACKS=rigAudioUi
 
       - name: Build pack library
         working-directory: host
-        run: cmake --build build --target rigAudioUi
-
+        run: cmake --build "packs/${PACK}/tools/ci/build" --target rigAudioUi
