@@ -94,6 +94,8 @@ jobs:
             rm -rf "host/packs/${name}"
             git clone --depth 1 "https://x-access-token:${RIGKIT_CI_TOKEN}@github.com/rigkid/${name}.git" "host/packs/${name}"
           }
+          clone_pack rigGui
+          clone_pack rigMusicComponent
           clone_pack rigAudio
 
       - name: Install build dependencies
